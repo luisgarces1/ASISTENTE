@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Asistente de Estudio Universitario</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>☠ Asistente de Estudio</h1>
+    <div id="status-bar" class="status">Listo</div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="study">Clase y Estudio</button>
+    <button class="tab-btn" data-tab="tools">Flashcards y Tutor</button>
+    <button class="tab-btn" data-tab="sessions">Sesiones</button>
+    <button class="tab-btn" data-tab="settings">Configuración</button>
+  </nav>
+
+  <main>
+    <!-- TAB 1: CLASE Y ESTUDIO -->
+    <section id="tab-study" class="tab-panel active">
+      <div class="card">
+        <div class="row">
+          <button id="rec-btn" class="btn primary">Iniciar grabación</button>
+          <label class="btn">
+            Cargar audio
+            <input id="audio-file" type="file" accept="audio/*" hidden />
+          </label>
+          <button id="sum-audio-btn" class="btn primary">Resumir audio</button>
+        </div>
+        <div class="row">
+          <input id="subject-input" type="text" placeholder="Materia (ej. Economía)" />
+          <input id="yt-input" type="url" placeholder="Link de YouTube..." />
+          <button id="yt-btn" class="btn primary">Resumir YouTube</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Resumen de la clase</h2>
+          <button id="speak-btn" class="btn">Escuchar resumen</button>
+        </div>
+        <textarea id="summary-edit" rows="8" placeholder="Aquí aparecerá el resumen (o pega tus apuntes)..."></textarea>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Test de práctica</h2>
+          <div class="row-inline">
+            <select id="num-questions">
+              <option value="3">3</option>
+              <option value="5" selected>5</option>
+              <option value="8">8</option>
+              <option value="10">10</option>
+              <option value="15">15</option>
+            </select>
+            <button id="quiz-btn" class="btn primary">Generar test</button>
+            <button id="results-btn" class="btn">Ver resultados</button>
+            <button id="save-btn" class="btn success">Guardar</button>
+            <button id="pdf-btn" class="btn">PDF</button>
+          </div>
+        </div>
+        <div id="quiz-container"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: FLASHCARDS Y TUTOR -->
+    <section id="tab-tools" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Tarjetas de estudio (Flashcards)</h2>
+          <button id="fc-gen-btn" class="btn primary">Generar Flashcards</button>
+        </div>
+        <div id="fc-display" class="fc-box">Genera flashcards a partir del resumen actual.</div>
+        <div class="row">
+          <button id="fc-prev" class="btn">Anterior</button>
+          <button id="fc-flip" class="btn primary">Voltear</button>
+          <button id="fc-next" class="btn">Siguiente</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Tutor sobre la clase</h2>
+        <div class="row">
+          <input id="tutor-input" type="text" placeholder="Pregunta algo sobre el resumen..." />
+          <button id="tutor-btn" class="btn primary">Preguntar</button>
+        </div>
+        <textarea id="tutor-output" rows="5" readonly placeholder="Aquí aparecerá la explicación del tutor."></textarea>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Preguntas abiertas</h2>
+          <button id="open-gen-btn" class="btn primary">Generar preguntas</button>
+        </div>
+        <select id="open-select"></select>
+        <textarea id="open-answer" rows="3" placeholder="Escribe aquí tu respuesta..."></textarea>
+        <button id="grade-btn" class="btn success">Calificar con Gemini</button>
+        <textarea id="open-feedback" rows="5" readonly placeholder="Aquí aparecerá la calificación."></textarea>
+      </div>
+    </section>
+
+    <!-- TAB 3: SESIONES GUARDADAS -->
+    <section id="tab-sessions" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Sesiones guardadas</h2>
+          <select id="subject-filter">
+            <option value="">Todas las materias</option>
+          </select>
+        </div>
+        <div id="sessions-list" class="sessions-list"></div>
+        <div class="row">
+          <button id="combine-btn" class="btn success">Combinar seleccionadas</button>
+          <label class="btn">
+            Importar JSON
+            <input id="import-json" type="file" accept=".json" hidden />
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: CONFIGURACIÓN -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="card">
+        <h2>Configuración de API</h2>
+        <p class="muted">Tu clave de Gemini se guarda únicamente en este navegador.</p>
+        <input id="api-key-input" type="password" placeholder="Pega tu GEMINI_API_KEY" />
+        <button id="save-key-btn" class="btn primary">Guardar clave</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL RESULTADOS -->
+  <div id="results-modal" class="modal hidden">
+    <div class="modal-content">
+      <h2 id="results-score">Resultados</h2>
+      <textarea id="results-text" rows="12" readonly></textarea>
+      <div class="row">
+        <button id="results-speak" class="btn primary">Escuchar</button>
+        <button id="results-close" class="btn">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
