@@ -10,11 +10,14 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>☠ Asistente de Estudio</h1>
+    <div class="row-inline">
+      <button id="menu-btn" class="menu-btn" aria-label="Menú">☰</button>
+      <h1>☠ Asistente de Estudio</h1>
+    </div>
     <div id="status-bar" class="status">Listo</div>
   </header>
 
-  <nav class="tabs">
+  <nav id="nav-menu" class="tabs">
     <button class="tab-btn active" data-tab="study">Clase y Estudio</button>
     <button class="tab-btn" data-tab="tools">Flashcards y Tutor</button>
     <button class="tab-btn" data-tab="sessions">Sesiones</button>
