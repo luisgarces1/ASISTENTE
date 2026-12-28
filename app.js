@@ -323,6 +323,7 @@ function renderSessions() {
     row.innerHTML = `<label><input type="checkbox" class="comb-chk" value="${s.id}" style="width:auto"> [${s.subject}] ${s.date}</label>
       <div class="row-inline">
         <button class="btn primary open-s">Abrir</button>
+        <button class="btn exp-s">Exportar</button>
         <button class="btn del-s">Borrar</button>
       </div>`;
     row.querySelector(".open-s").onclick = () => {
@@ -330,6 +331,15 @@ function renderSessions() {
       $("summary-edit").value = s.summary;
       renderQuiz(s.quiz || []);
       document.querySelector('[data-tab="study"]').click();
+    };
+    row.querySelector(".exp-s").onclick = () => {
+      const payload = { created_at: s.date, subject: s.subject, summary: s.summary, quiz: s.quiz || [] };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      const subj = (s.subject || "general").replace(/[^a-zA-Z0-9_-]/g, "_");
+      a.download = `${subj}_sesion_${s.id}.json`;
+      a.click();
     };
     row.querySelector(".del-s").onclick = () => saveSessions(getSessions().filter((x) => x.id !== s.id));
     box.appendChild(row);
