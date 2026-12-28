@@ -93,9 +93,10 @@ $("rec-btn").addEventListener("click", async () => {
     mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
     mediaRecorder.onstop = () => {
       currentAudioBlob = new Blob(audioChunks, { type: "audio/webm" });
+      const subj = ($("subject-input").value.trim() || "general").replace(/[^a-zA-Z0-9_-]/g, "_");
       const a = document.createElement("a");
       a.href = URL.createObjectURL(currentAudioBlob);
-      a.download = `clase_${Date.now()}.webm`;
+      a.download = `${subj}_clase_${Date.now()}.webm`;
       a.click();
       setStatus("Grabación guardada en Descargas/SD");
     };
