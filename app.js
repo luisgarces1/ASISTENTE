@@ -407,17 +407,25 @@ function renderReminders() {
   getReminders().forEach((r) => {
     const row = document.createElement("div");
     row.className = "session-item";
-    row.innerHTML = `<span>${r.message} (${new Date(r.triggerAt).toLocaleTimeString()})</span>
+    const dt = new Date(r.triggerAt);
+    row.innerHTML = `<span>${r.message} (${dt.toLocaleString()})</span>
       <div class="row-inline">
         <button class="btn edit-r">Editar</button>
         <button class="btn danger del-r">Borrar</button>
       </div>`;
     row.querySelector(".edit-r").onclick = () => {
       const nuevo = prompt("Editar mensaje del recordatorio:", r.message);
-      if (nuevo !== null && nuevo.trim()) {
-        const list = getReminders().map((x) => (x.id === r.id ? { ...x, message: nuevo.trim() } : x));
-        saveReminders(list);
+      if (nuevo === null || !nuevo.trim()) return;
+      const pad = (n) => String(n).padStart(2, "0");
+      const defDt = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+      const nuevaFecha = prompt("Editar fecha y hora (AAAA-MM-DD HH:MM):", defDt);
+      let triggerAt = r.triggerAt;
+      if (nuevaFecha !== null && nuevaFecha.trim()) {
+        const parsed = new Date(nuevaFecha.trim().replace(" ", "T"));
+        if (!isNaN(parsed.getTime())) triggerAt = parsed.getTime();
       }
+      const list = getReminders().map((x) => (x.id === r.id ? { ...x, message: nuevo.trim(), triggerAt } : x));
+      saveReminders(list);
     };
     row.querySelector(".del-r").onclick = () => saveReminders(getReminders().filter((x) => x.id !== r.id));
     box.appendChild(row);
