@@ -372,13 +372,13 @@ function triggerReminderAlarm(msg) {
   if ("Notification" in window && Notification.permission === "granted") {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.ready.then((reg) => {
-        reg.showNotification("Recordatorio", { body: msg, icon: "/icon-192.png", vibrate: [500, 200, 500] });
+        reg.showNotification("Recordatorio", { body: msg, icon: "/icon-192.png", vibrate: [1500, 300, 1500, 300, 1500] });
       });
     } else {
       new Notification("Recordatorio", { body: msg, icon: "/icon-192.png" });
     }
   }
-  if ("vibrate" in navigator) navigator.vibrate([500, 200, 500, 200, 500]);
+  if ("vibrate" in navigator) navigator.vibrate([1500, 300, 1500, 300, 1500, 300, 1500]);
   const u = new SpeechSynthesisUtterance(`Está sonando tu teléfono. ${msg}`);
   u.lang = "es-ES";
   speechSynthesis.speak(u);
