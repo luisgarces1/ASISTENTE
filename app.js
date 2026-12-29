@@ -368,20 +368,49 @@ let remChunks = [];
 function getReminders() { return JSON.parse(localStorage.getItem("STUDY_REMINDERS") || "[]"); }
 function saveReminders(list) { localStorage.setItem("STUDY_REMINDERS", JSON.stringify(list)); renderReminders(); }
 
+let alarmLoop = null;
+
+function stopReminderAlarm() {
+  if (alarmLoop) {
+    clearInterval(alarmLoop);
+    alarmLoop = null;
+  }
+  if ("vibrate" in navigator) navigator.vibrate(0);
+  speechSynthesis.cancel();
+  $("alarm-modal").classList.add("hidden");
+}
+
+$("alarm-stop").addEventListener("click", stopReminderAlarm);
+
 function triggerReminderAlarm(msg) {
   if ("Notification" in window && Notification.permission === "granted") {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.ready.then((reg) => {
-        reg.showNotification("Recordatorio", { body: msg, icon: "/icon-192.png", vibrate: [1500, 300, 1500, 300, 1500] });
+        reg.showNotification("Recordatorio", {
+          body: msg,
+          icon: "/icon-192.png",
+          vibrate: [1500, 300, 1500],
+          requireInteraction: true,
+        });
       });
     } else {
       new Notification("Recordatorio", { body: msg, icon: "/icon-192.png" });
     }
   }
-  if ("vibrate" in navigator) navigator.vibrate([1500, 300, 1500, 300, 1500, 300, 1500]);
-  const u = new SpeechSynthesisUtterance(`Está sonando tu teléfono. ${msg}`);
-  u.lang = "es-ES";
-  speechSynthesis.speak(u);
+  $("alarm-msg").textContent = msg;
+  $("alarm-modal").classList.remove("hidden");
+
+  const playOnce = () => {
+    if ("vibrate" in navigator) navigator.vibrate([1500, 300, 1500]);
+    if (!speechSynthesis.speaking) {
+      const u = new SpeechSynthesisUtterance(`Está sonando tu teléfono. ${msg}`);
+      u.lang = "es-ES";
+      speechSynthesis.speak(u);
+    }
+  };
+  playOnce();
+  if (alarmLoop) clearInterval(alarmLoop);
+  alarmLoop = setInterval(playOnce, 4000);
 }
 
 function checkDueReminders() {
