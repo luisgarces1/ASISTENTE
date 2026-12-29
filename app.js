@@ -370,7 +370,13 @@ function saveReminders(list) { localStorage.setItem("STUDY_REMINDERS", JSON.stri
 
 function triggerReminderAlarm(msg) {
   if ("Notification" in window && Notification.permission === "granted") {
-    new Notification("Recordatorio", { body: msg, icon: "/icon-192.png" });
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.ready.then((reg) => {
+        reg.showNotification("Recordatorio", { body: msg, icon: "/icon-192.png", vibrate: [500, 200, 500] });
+      });
+    } else {
+      new Notification("Recordatorio", { body: msg, icon: "/icon-192.png" });
+    }
   }
   if ("vibrate" in navigator) navigator.vibrate([500, 200, 500, 200, 500]);
   const u = new SpeechSynthesisUtterance(`Está sonando tu teléfono. ${msg}`);
@@ -378,14 +384,21 @@ function triggerReminderAlarm(msg) {
   speechSynthesis.speak(u);
 }
 
-function scheduleReminder(rem) {
-  const ms = rem.triggerAt - Date.now();
-  if (ms <= 0) return;
-  setTimeout(() => {
-    triggerReminderAlarm(rem.message);
-    saveReminders(getReminders().filter((r) => r.id !== rem.id));
-  }, ms);
+function checkDueReminders() {
+  const now = Date.now();
+  const list = getReminders();
+  const remaining = [];
+  list.forEach((r) => {
+    if (now >= r.triggerAt) triggerReminderAlarm(r.message);
+    else remaining.push(r);
+  });
+  if (remaining.length !== list.length) saveReminders(remaining);
 }
+
+setInterval(checkDueReminders, 5000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkDueReminders();
+});
 
 function renderReminders() {
   const box = $("reminders-list");
@@ -395,8 +408,18 @@ function renderReminders() {
     const row = document.createElement("div");
     row.className = "session-item";
     row.innerHTML = `<span>${r.message} (${new Date(r.triggerAt).toLocaleTimeString()})</span>
-      <button class="btn danger">Borrar</button>`;
-    row.querySelector("button").onclick = () => saveReminders(getReminders().filter((x) => x.id !== r.id));
+      <div class="row-inline">
+        <button class="btn edit-r">Editar</button>
+        <button class="btn danger del-r">Borrar</button>
+      </div>`;
+    row.querySelector(".edit-r").onclick = () => {
+      const nuevo = prompt("Editar mensaje del recordatorio:", r.message);
+      if (nuevo !== null && nuevo.trim()) {
+        const list = getReminders().map((x) => (x.id === r.id ? { ...x, message: nuevo.trim() } : x));
+        saveReminders(list);
+      }
+    };
+    row.querySelector(".del-r").onclick = () => saveReminders(getReminders().filter((x) => x.id !== r.id));
     box.appendChild(row);
   });
 }
@@ -416,7 +439,6 @@ async function createReminderFromParts(parts) {
   const list = getReminders();
   list.push(rem);
   saveReminders(list);
-  scheduleReminder(rem);
   setStatus(`Recordatorio en ${mins} min`);
 }
 
@@ -447,6 +469,6 @@ $("rem-rec-btn").addEventListener("click", async () => {
   }
 });
 
-getReminders().forEach(scheduleReminder);
+checkDueReminders();
 renderReminders();
 
