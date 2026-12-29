@@ -360,3 +360,93 @@ $("combine-btn").addEventListener("click", async () => {
 
 $("pdf-btn").addEventListener("click", () => window.print());
 renderSessions();
+
+// Recordatorios
+let remRecorder = null;
+let remChunks = [];
+
+function getReminders() { return JSON.parse(localStorage.getItem("STUDY_REMINDERS") || "[]"); }
+function saveReminders(list) { localStorage.setItem("STUDY_REMINDERS", JSON.stringify(list)); renderReminders(); }
+
+function triggerReminderAlarm(msg) {
+  if ("Notification" in window && Notification.permission === "granted") {
+    new Notification("Recordatorio", { body: msg, icon: "/icon-192.png" });
+  }
+  if ("vibrate" in navigator) navigator.vibrate([500, 200, 500, 200, 500]);
+  const u = new SpeechSynthesisUtterance(`Está sonando tu teléfono. ${msg}`);
+  u.lang = "es-ES";
+  speechSynthesis.speak(u);
+}
+
+function scheduleReminder(rem) {
+  const ms = rem.triggerAt - Date.now();
+  if (ms <= 0) return;
+  setTimeout(() => {
+    triggerReminderAlarm(rem.message);
+    saveReminders(getReminders().filter((r) => r.id !== rem.id));
+  }, ms);
+}
+
+function renderReminders() {
+  const box = $("reminders-list");
+  if (!box) return;
+  box.innerHTML = "";
+  getReminders().forEach((r) => {
+    const row = document.createElement("div");
+    row.className = "session-item";
+    row.innerHTML = `<span>${r.message} (${new Date(r.triggerAt).toLocaleTimeString()})</span>
+      <button class="btn danger">Borrar</button>`;
+    row.querySelector("button").onclick = () => saveReminders(getReminders().filter((x) => x.id !== r.id));
+    box.appendChild(row);
+  });
+}
+
+async function createReminderFromParts(parts) {
+  if ("Notification" in window && Notification.permission === "default") {
+    await Notification.requestPermission();
+  }
+  setStatus("Interpretando recordatorio...");
+  const raw = await callGemini(
+    [...parts, { text: 'Extrae el recordatorio en JSON: {"message":"texto breve","delay_minutes":120}. Si dice horas, conviértelo a minutos.' }],
+    true
+  );
+  const parsed = JSON.parse(raw);
+  const mins = Math.max(1, Number(parsed.delay_minutes) || 1);
+  const rem = { id: Date.now(), message: parsed.message || "Recordatorio", triggerAt: Date.now() + mins * 60000 };
+  const list = getReminders();
+  list.push(rem);
+  saveReminders(list);
+  scheduleReminder(rem);
+  setStatus(`Recordatorio en ${mins} min`);
+}
+
+$("rem-add-btn").addEventListener("click", () => {
+  const txt = $("rem-text").value.trim();
+  if (txt) createReminderFromParts([{ text: txt }]);
+});
+
+$("rem-rec-btn").addEventListener("click", async () => {
+  if (!remRecorder || remRecorder.state === "inactive") {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    remChunks = [];
+    remRecorder = new MediaRecorder(stream);
+    remRecorder.ondataavailable = (e) => remChunks.push(e.data);
+    remRecorder.onstop = async () => {
+      const blob = new Blob(remChunks, { type: "audio/webm" });
+      const uri = await uploadAudioToGemini(blob);
+      await createReminderFromParts([{ file_data: { mime_type: "audio/webm", file_uri: uri } }]);
+    };
+    remRecorder.start();
+    $("rem-rec-btn").textContent = "Detener nota";
+    $("rem-rec-btn").classList.replace("primary", "danger");
+  } else {
+    remRecorder.stop();
+    remRecorder.stream.getTracks().forEach((t) => t.stop());
+    $("rem-rec-btn").textContent = "Grabar nota de voz";
+    $("rem-rec-btn").classList.replace("danger", "primary");
+  }
+});
+
+getReminders().forEach(scheduleReminder);
+renderReminders();
+

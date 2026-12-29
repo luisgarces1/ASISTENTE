@@ -20,6 +20,7 @@
   <nav id="nav-menu" class="tabs">
     <button class="tab-btn active" data-tab="study">Clase y Estudio</button>
     <button class="tab-btn" data-tab="tools">Flashcards y Tutor</button>
+    <button class="tab-btn" data-tab="reminders">Recordatorios</button>
     <button class="tab-btn" data-tab="sessions">Sesiones</button>
     <button class="tab-btn" data-tab="settings">Configuración</button>
   </nav>
@@ -108,7 +109,24 @@
       </div>
     </section>
 
-    <!-- TAB 3: SESIONES GUARDADAS -->
+    <!-- TAB 3: RECORDATORIOS -->
+    <section id="tab-reminders" class="tab-panel">
+      <div class="card">
+        <h2>Nuevo recordatorio por voz o texto</h2>
+        <div class="row">
+          <button id="rem-rec-btn" class="btn primary">Grabar nota de voz</button>
+          <input id="rem-text" type="text" placeholder="Ej. Acordarme en 2 horas de prender el computador" />
+          <button id="rem-add-btn" class="btn success">Crear</button>
+        </div>
+        <p class="muted">Nota: en navegador/PWA la alarma funciona mientras la app esté abierta; si bloqueas el celular mucho tiempo, Android puede pausar la pestaña.</p>
+      </div>
+      <div class="card">
+        <h2>Recordatorios activos</h2>
+        <div id="reminders-list" class="sessions-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SESIONES GUARDADAS -->
     <section id="tab-sessions" class="tab-panel">
       <div class="card">
         <div class="card-header">
