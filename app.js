@@ -523,6 +523,17 @@ $("combine-btn").addEventListener("click", async () => {
 $("pdf-btn").addEventListener("click", () => window.print());
 renderSessions();
 
+const sugBtn = $("sug-mat-btn");
+if (sugBtn) {
+  sugBtn.addEventListener("click", async () => {
+    const src = $("summary-edit").value.trim();
+    if (!src) return alert("Primero genera o pega un resumen en Clase y Estudio.");
+    setStatus("Buscando material de apoyo...");
+    $("sug-mat-output").value = await callGemini([{ text: `Con base en este resumen de clase, sugiere en español libros, artículos, lecturas y términos exactos para buscar en Google Scholar o YouTube. Sin saludos:\n\n${src}` }]);
+    setStatus("Material de apoyo listo");
+  });
+}
+
 // Recordatorios
 let remRecorder = null;
 let remChunks = [];
