@@ -22,6 +22,7 @@
     <button class="tab-btn" data-tab="tools">Flashcards y Tutor</button>
     <button class="tab-btn" data-tab="reminders">Recordatorios</button>
     <button class="tab-btn" data-tab="sessions">Sesiones</button>
+    <button class="tab-btn" data-tab="materials">Material de Apoyo</button>
     <button class="tab-btn" data-tab="settings">Configuración</button>
   </nav>
 
@@ -146,7 +147,105 @@
       </div>
     </section>
 
-    <!-- TAB 4: CONFIGURACIÓN -->
+    <!-- TAB 5: MATERIAL DE APOYO -->
+    <section id="tab-materials" class="tab-panel" aria-labelledby="materials-heading">
+      <div class="card">
+        <h2 id="materials-heading">Adjuntar documentos de apoyo (PDF o Word)</h2>
+        <p class="muted">Guarda PDFs o documentos de Word (.docx, .doc) asociados a una sesión para consultarlos o usarlos con el asistente.</p>
+        <form id="doc-upload-form" class="form-stack">
+          <div class="field-group">
+            <label class="field-label" for="doc-session-select">Sesión asociada</label>
+            <select id="doc-session-select" name="sessionId">
+              <option value="">General (sin sesión específica)</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="doc-file-input">Archivo(s) PDF o Word</label>
+            <div id="doc-dropzone" class="dropzone">
+              <input
+                id="doc-file-input"
+                name="documents"
+                type="file"
+                accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                multiple
+                class="visually-hidden"
+              />
+              <label for="doc-file-input" class="btn primary">Seleccionar PDF o Word</label>
+              <span id="doc-selected-info" class="muted">o arrastra archivos .pdf, .docx o .doc aquí</span>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="doc-note-input">Nota o descripción (opcional)</label>
+            <input id="doc-note-input" name="note" type="text" placeholder="Ej. Diapositivas de clase, taller, lectura capítulo 3..." />
+          </div>
+
+          <div class="row">
+            <button type="submit" id="doc-save-btn" class="btn success">Guardar documento(s)</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Documentos adjuntos</h2>
+          <label class="visually-hidden" for="doc-filter-session">Filtrar documentos por sesión</label>
+          <select id="doc-filter-session">
+            <option value="__all__">Todas las sesiones</option>
+          </select>
+        </div>
+        <div id="docs-list" class="sessions-list" aria-live="polite"></div>
+      </div>
+
+      <div class="card">
+        <h2 id="rec-heading">Documentos y enlaces de apoyo para una clase</h2>
+        <p class="muted">Selecciona la clase que acabas de ver, elige una sesión guardada o adjunta un archivo de sesión/clase (.json, .pdf, .docx) para recibir documentos y enlaces de apoyo.</p>
+        <form id="rec-form" class="form-stack">
+          <div class="field-group">
+            <label class="field-label" for="rec-session-select">Sesión o clase a reforzar</label>
+            <select id="rec-session-select" name="targetSession">
+              <option value="current">Clase actual (resumen en Clase y Estudio)</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="rec-attach-input">O adjuntar una sesión / documento de clase (opcional)</label>
+            <div class="row-inline">
+              <input
+                id="rec-attach-input"
+                name="sessionFile"
+                type="file"
+                accept=".json,.pdf,.doc,.docx,.txt,application/json,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+                class="visually-hidden"
+              />
+              <label for="rec-attach-input" class="btn">Adjuntar sesión (.json / PDF / Word)</label>
+              <span id="rec-attach-info" class="muted">Ningún archivo extra adjuntado</span>
+              <button type="button" id="rec-attach-clear" class="btn hidden">Quitar</button>
+            </div>
+          </div>
+
+          <div class="check-row">
+            <input id="rec-include-docs" name="includeDocs" type="checkbox" checked />
+            <label for="rec-include-docs">Incluir los PDF/Word ya adjuntos a esta sesión</label>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="rec-focus-input">Enfoque deseado (opcional)</label>
+            <input id="rec-focus-input" name="focus" type="text" placeholder="Ej. ejercicios resueltos, artículos PDF en español, videos explicativos..." />
+          </div>
+
+          <div class="row">
+            <button type="submit" id="rec-gen-btn" class="btn primary">Buscar documentos y enlaces de apoyo</button>
+            <button type="button" id="rec-clear-btn" class="btn">Limpiar resultados</button>
+          </div>
+        </form>
+
+        <div id="rec-results" class="rec-results" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- TAB 6: CONFIGURACIÓN -->
     <section id="tab-settings" class="tab-panel">
       <div class="card">
         <h2>Configuración de API</h2>

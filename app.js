@@ -46,6 +46,17 @@ $("save-key-btn").addEventListener("click", () => {
 });
 
 // Gemini Helpers
+function sanitizeHttpUrl(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.href;
+  } catch {
+    // Ignore invalid URLs
+  }
+  return "";
+}
+
 async function callGemini(parts, jsonMode = false) {
   const key = getKey();
   const body = { contents: [{ parts }] };
@@ -59,8 +70,41 @@ async function callGemini(parts, jsonMode = false) {
   return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
 }
 
-async function uploadAudioToGemini(blob) {
+async function callGeminiWithSearch(parts) {
   const key = getKey();
+  const body = {
+    contents: [{ parts }],
+    tools: [{ googleSearch: {} }],
+  };
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${key}`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+  );
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || "Error en Gemini con búsqueda");
+  const candidate = data.candidates?.[0];
+  const text = (candidate?.content?.parts || [])
+    .map((p) => p.text || "")
+    .join("\n")
+    .trim();
+  const chunks = candidate?.groundingMetadata?.groundingChunks || [];
+  const seen = new Set();
+  const groundingLinks = [];
+  chunks.forEach((c) => {
+    const url = sanitizeHttpUrl(c?.web?.uri);
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    groundingLinks.push({
+      title: (c?.web?.title || "").trim() || new URL(url).hostname,
+      url,
+    });
+  });
+  return { text, groundingLinks };
+}
+
+async function uploadFileToGemini(blob, displayName = "archivo_estudio", mimeType = "") {
+  const key = getKey();
+  const resolvedType = mimeType || blob.type || "application/octet-stream";
   const startRes = await fetch(
     `https://generativelanguage.googleapis.com/upload/v1beta/files?key=${key}`,
     {
@@ -69,13 +113,18 @@ async function uploadAudioToGemini(blob) {
         "X-Goog-Upload-Protocol": "resumable",
         "X-Goog-Upload-Command": "start",
         "X-Goog-Upload-Header-Content-Length": blob.size,
-        "X-Goog-Upload-Header-Content-Type": blob.type || "audio/webm",
+        "X-Goog-Upload-Header-Content-Type": resolvedType,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ file: { display_name: "clase_audio" } }),
+      body: JSON.stringify({ file: { display_name: displayName } }),
     }
   );
+  if (!startRes.ok) {
+    const errData = await startRes.json().catch(() => ({}));
+    throw new Error(errData.error?.message || "Error iniciando subida a Gemini");
+  }
   const uploadUrl = startRes.headers.get("X-Goog-Upload-URL");
+  if (!uploadUrl) throw new Error("No se obtuvo URL de subida de Gemini");
   const upRes = await fetch(uploadUrl, {
     method: "POST",
     headers: {
@@ -86,7 +135,14 @@ async function uploadAudioToGemini(blob) {
     body: blob,
   });
   const fileInfo = await upRes.json();
+  if (!upRes.ok || !fileInfo?.file?.uri) {
+    throw new Error(fileInfo?.error?.message || "Error subiendo archivo a Gemini");
+  }
   return fileInfo.file.uri;
+}
+
+async function uploadAudioToGemini(blob) {
+  return uploadFileToGemini(blob, "clase_audio", blob.type || "audio/webm");
 }
 
 // Recording
@@ -294,6 +350,8 @@ $("grade-btn").addEventListener("click", async () => {
 });
 
 // Sessions (localStorage)
+let supportDocsCache = [];
+
 function getSessions() { return JSON.parse(localStorage.getItem("STUDY_SESSIONS") || "[]"); }
 function saveSessions(list) { localStorage.setItem("STUDY_SESSIONS", JSON.stringify(list)); renderSessions(); }
 
@@ -310,41 +368,138 @@ $("save-btn").addEventListener("click", () => {
   setStatus("Sesión guardada");
 });
 
+function openMaterialsForSession(sessionId) {
+  const sid = String(sessionId);
+  if ($("doc-session-select")) $("doc-session-select").value = sid;
+  if ($("doc-filter-session")) $("doc-filter-session").value = sid;
+  if ($("rec-session-select")) $("rec-session-select").value = sid;
+  document.querySelector('[data-tab="materials"]').click();
+  if (typeof renderSupportDocs === "function") renderSupportDocs();
+  if (typeof renderSavedRecommendationsForCurrentTarget === "function") {
+    renderSavedRecommendationsForCurrentTarget();
+  }
+}
+
 function renderSessions() {
   const list = getSessions();
-  const filter = $("subject-filter").value;
+  const filterSelect = $("subject-filter");
+  const filter = filterSelect.value;
   const subjects = [...new Set(list.map((s) => s.subject))];
-  $("subject-filter").innerHTML = `<option value="">Todas las materias</option>` + subjects.map((s) => `<option ${s === filter ? "selected" : ""}>${s}</option>`).join("");
+
+  const filterOpts = [new Option("Todas las materias", "")];
+  subjects.forEach((subj) => {
+    const opt = new Option(subj, subj, false, subj === filter);
+    filterOpts.push(opt);
+  });
+  filterSelect.replaceChildren(...filterOpts);
+
   const box = $("sessions-list");
-  box.innerHTML = "";
+  const rows = [];
   list.filter((s) => !filter || s.subject === filter).forEach((s) => {
+    const docCount = supportDocsCache.filter((d) => d.sessionId === String(s.id)).length;
     const row = document.createElement("div");
     row.className = "session-item";
-    row.innerHTML = `<label><input type="checkbox" class="comb-chk" value="${s.id}" style="width:auto"> [${s.subject}] ${s.date}</label>
-      <div class="row-inline">
-        <button class="btn primary open-s">Abrir</button>
-        <button class="btn exp-s">Exportar</button>
-        <button class="btn del-s">Borrar</button>
-      </div>`;
-    row.querySelector(".open-s").onclick = () => {
+
+    const label = document.createElement("label");
+    label.className = "row-inline";
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.className = "comb-chk";
+    chk.value = String(s.id);
+    chk.style.width = "auto";
+    label.append(chk, document.createTextNode(` [${s.subject}] ${s.date}`));
+
+    if (docCount > 0) {
+      const badge = document.createElement("span");
+      badge.className = "badge badge-session";
+      badge.textContent = `${docCount} ${docCount === 1 ? "apoyo" : "apoyos"}`;
+      label.append(badge);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "row-inline";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn primary open-s";
+    openBtn.textContent = "Abrir";
+    openBtn.addEventListener("click", () => {
       $("subject-input").value = s.subject;
       $("summary-edit").value = s.summary;
       renderQuiz(s.quiz || []);
       document.querySelector('[data-tab="study"]').click();
-    };
-    row.querySelector(".exp-s").onclick = () => {
+    });
+
+    const matBtn = document.createElement("button");
+    matBtn.type = "button";
+    matBtn.className = "btn mat-s";
+    matBtn.textContent = "Apoyos";
+    matBtn.addEventListener("click", () => openMaterialsForSession(s.id));
+
+    const expBtn = document.createElement("button");
+    expBtn.type = "button";
+    expBtn.className = "btn exp-s";
+    expBtn.textContent = "Exportar";
+    expBtn.addEventListener("click", () => {
       const payload = { created_at: s.date, subject: s.subject, summary: s.summary, quiz: s.quiz || [] };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(blob);
+      a.href = url;
       const subj = (s.subject || "general").replace(/[^a-zA-Z0-9_-]/g, "_");
       a.download = `${subj}_sesion_${s.id}.json`;
       a.click();
-    };
-    row.querySelector(".del-s").onclick = () => saveSessions(getSessions().filter((x) => x.id !== s.id));
-    box.appendChild(row);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn del-s";
+    delBtn.textContent = "Borrar";
+    delBtn.addEventListener("click", () => saveSessions(getSessions().filter((x) => x.id !== s.id)));
+
+    actions.append(openBtn, matBtn, expBtn, delBtn);
+    row.append(label, actions);
+    rows.push(row);
   });
+
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "Aún no hay sesiones guardadas.";
+    box.replaceChildren(empty);
+  } else {
+    box.replaceChildren(...rows);
+  }
+
+  if (typeof syncMaterialSessionSelects === "function") {
+    syncMaterialSessionSelects();
+  }
 }
+
+$("subject-filter").addEventListener("change", renderSessions);
+
+$("import-json").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    const list = getSessions();
+    list.unshift({
+      id: Date.now(),
+      subject: (parsed.subject || "Importada").trim(),
+      date: parsed.created_at || parsed.date || new Date().toLocaleString(),
+      summary: parsed.summary || "",
+      quiz: Array.isArray(parsed.quiz) ? parsed.quiz : [],
+    });
+    saveSessions(list);
+    setStatus(`Sesión importada: ${file.name}`);
+  } catch {
+    alert("El archivo JSON no tiene un formato de sesión válido.");
+  } finally {
+    e.target.value = "";
+  }
+});
 
 $("combine-btn").addEventListener("click", async () => {
   const ids = [...document.querySelectorAll(".comb-chk:checked")].map((c) => Number(c.value));
@@ -508,4 +663,922 @@ $("rem-rec-btn").addEventListener("click", async () => {
 
 checkDueReminders();
 renderReminders();
+
+// ==========================================
+// MATERIAL DE APOYO (PDF / Word + Enlaces IA)
+// ==========================================
+const DOCS_DB_NAME = "AsistenteStudyDB";
+const DOCS_DB_VERSION = 1;
+const DOCS_STORE_NAME = "support_docs";
+const SUPPORT_RECS_KEY = "STUDY_SUPPORT_RECS";
+
+let pendingDocFiles = [];
+let pendingRecFile = null;
+
+function openDocsDB() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) {
+      reject(new Error("Este navegador no soporta IndexedDB para guardar documentos."));
+      return;
+    }
+    const req = indexedDB.open(DOCS_DB_NAME, DOCS_DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(DOCS_STORE_NAME)) {
+        const store = db.createObjectStore(DOCS_STORE_NAME, { keyPath: "id" });
+        store.createIndex("sessionId", "sessionId", { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("Error abriendo la base de datos local."));
+  });
+}
+
+async function getAllSupportDocs() {
+  const db = await openDocsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DOCS_STORE_NAME, "readonly");
+    const req = tx.objectStore(DOCS_STORE_NAME).getAll();
+    req.onsuccess = () => {
+      const items = (req.result || []).toSorted((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      resolve(items);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveSupportDoc(doc) {
+  const db = await openDocsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DOCS_STORE_NAME, "readwrite");
+    tx.objectStore(DOCS_STORE_NAME).put(doc);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function deleteSupportDoc(id) {
+  const db = await openDocsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DOCS_STORE_NAME, "readwrite");
+    tx.objectStore(DOCS_STORE_NAME).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function getFileExtension(name = "") {
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+function isSupportedSupportDoc(file) {
+  const ext = getFileExtension(file?.name || "");
+  return ext === "pdf" || ext === "docx" || ext === "doc";
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function extractDocxText(blob) {
+  try {
+    const buffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+
+    // Find End of Central Directory (EOCD) signature 0x06054b50
+    let eocdOffset = -1;
+    const minOffset = Math.max(0, bytes.length - 65557);
+    for (let i = bytes.length - 22; i >= minOffset; i--) {
+      if (view.getUint32(i, true) === 0x06054b50) {
+        eocdOffset = i;
+        break;
+      }
+    }
+    if (eocdOffset < 0) return "";
+
+    const cdSize = view.getUint32(eocdOffset + 12, true);
+    const cdOffset = view.getUint32(eocdOffset + 16, true);
+    const decoder = new TextDecoder("utf-8");
+
+    let ptr = cdOffset;
+    const cdEnd = cdOffset + cdSize;
+    while (ptr + 46 <= cdEnd && ptr + 46 <= bytes.length) {
+      if (view.getUint32(ptr, true) !== 0x02014b50) break;
+      const compressionMethod = view.getUint16(ptr + 10, true);
+      const compressedSize = view.getUint32(ptr + 20, true);
+      const nameLen = view.getUint16(ptr + 28, true);
+      const extraLen = view.getUint16(ptr + 30, true);
+      const commentLen = view.getUint16(ptr + 32, true);
+      const localHeaderOffset = view.getUint32(ptr + 42, true);
+      const entryName = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+
+      if (entryName === "word/document.xml") {
+        if (view.getUint32(localHeaderOffset, true) !== 0x04034b50) return "";
+        const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+        const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+        const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+        const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+
+        let xmlBytes;
+        if (compressionMethod === 0) {
+          xmlBytes = compressed;
+        } else if (compressionMethod === 8 && typeof DecompressionStream === "function") {
+          const ds = new DecompressionStream("deflate-raw");
+          const stream = new Blob([compressed]).stream().pipeThrough(ds);
+          xmlBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        } else {
+          return "";
+        }
+
+        const xmlText = decoder.decode(xmlBytes);
+        const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+        const paragraphs = [...doc.getElementsByTagNameNS("*", "p")];
+        const lines = paragraphs
+          .map((p) =>
+            [...p.getElementsByTagNameNS("*", "t")]
+              .map((t) => t.textContent || "")
+              .join("")
+              .trim()
+          )
+          .filter(Boolean);
+        return lines.join("\n").slice(0, 20000);
+      }
+      ptr += 46 + nameLen + extraLen + commentLen;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+async function extractLegacyDocText(blob) {
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const latin = new TextDecoder("latin1").decode(bytes);
+    const matches = latin.match(/[A-Za-zÁÉÍÓÚáéíóúÑñÜü0-9,;:.()\- ]{24,}/g) || [];
+    return matches.join("\n").slice(0, 12000);
+  } catch {
+    return "";
+  }
+}
+
+function getSessionLabelById(sessionId) {
+  if (!sessionId) return "General";
+  const found = getSessions().find((s) => String(s.id) === String(sessionId));
+  return found ? `[${found.subject}] ${found.date}` : "Sesión guardada";
+}
+
+function syncMaterialSessionSelects() {
+  const sessions = getSessions();
+  const docSel = $("doc-session-select");
+  const filterSel = $("doc-filter-session");
+  const recSel = $("rec-session-select");
+  if (!docSel || !filterSel || !recSel) return;
+
+  const prevDoc = docSel.value;
+  const prevFilter = filterSel.value;
+  const prevRec = recSel.value;
+
+  const docOpts = [new Option("General (sin sesión específica)", "")];
+  const filterOpts = [
+    new Option("Todas las sesiones", "__all__"),
+    new Option("General (sin sesión específica)", ""),
+  ];
+  const recOpts = [new Option("Clase actual (resumen en Clase y Estudio)", "current")];
+
+  sessions.forEach((s) => {
+    const label = `[${s.subject}] ${s.date}`;
+    const val = String(s.id);
+    docOpts.push(new Option(label, val, false, val === prevDoc));
+    filterOpts.push(new Option(label, val, false, val === prevFilter));
+    recOpts.push(new Option(label, val, false, val === prevRec));
+  });
+
+  docSel.replaceChildren(...docOpts);
+  filterSel.replaceChildren(...filterOpts);
+  recSel.replaceChildren(...recOpts);
+
+  if (prevFilter === "") filterSel.value = "";
+  else if (!sessions.some((s) => String(s.id) === prevFilter)) filterSel.value = "__all__";
+  if (prevRec === "current" || !sessions.some((s) => String(s.id) === prevRec)) {
+    recSel.value = "current";
+  }
+}
+
+function updateSelectedDocInfo() {
+  const info = $("doc-selected-info");
+  if (!info) return;
+  if (!pendingDocFiles.length) {
+    info.textContent = "o arrastra archivos .pdf, .docx o .doc aquí";
+    return;
+  }
+  const summary = pendingDocFiles.map((f) => `${f.name} (${formatBytes(f.size)})`).join(", ");
+  info.textContent = `${pendingDocFiles.length} archivo(s): ${summary}`;
+}
+
+function setPendingDocFiles(fileList) {
+  const files = [...(fileList || [])];
+  const valid = files.filter(isSupportedSupportDoc);
+  const rejected = files.length - valid.length;
+  if (rejected > 0) {
+    alert("Solo se admiten documentos PDF (.pdf) o Word (.docx, .doc).");
+  }
+  pendingDocFiles = valid;
+  updateSelectedDocInfo();
+}
+
+function openOrDownloadDoc(doc, forceDownload = false) {
+  const mime =
+    doc.type ||
+    (doc.ext === "pdf"
+      ? "application/pdf"
+      : doc.ext === "docx"
+        ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : "application/msword");
+  const blob = doc.blob instanceof Blob ? doc.blob : new Blob([doc.blob], { type: mime });
+  const url = URL.createObjectURL(blob);
+
+  if (!forceDownload && doc.ext === "pdf") {
+    const opened = window.open(url, "_blank", "noopener");
+    if (!opened) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = doc.name;
+      a.click();
+    }
+  } else {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = doc.name;
+    a.click();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function renderSupportDocs() {
+  const listEl = $("docs-list");
+  if (!listEl) return;
+  const filterVal = $("doc-filter-session")?.value ?? "__all__";
+  const filtered = supportDocsCache.filter((d) => {
+    if (filterVal === "__all__") return true;
+    return (d.sessionId || "") === filterVal;
+  });
+
+  if (!filtered.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent =
+      filterVal === "__all__"
+        ? "Aún no has adjuntado documentos PDF o Word."
+        : "No hay documentos adjuntos para esta sesión.";
+    listEl.replaceChildren(empty);
+    return;
+  }
+
+  const cards = filtered.map((doc) => {
+    const item = document.createElement("div");
+    item.className = "doc-item";
+
+    const meta = document.createElement("div");
+    meta.className = "doc-meta";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "doc-title-row";
+
+    const typeBadge = document.createElement("span");
+    typeBadge.className = `badge ${doc.ext === "pdf" ? "badge-pdf" : "badge-word"}`;
+    typeBadge.textContent = doc.ext === "pdf" ? "PDF" : "WORD";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "doc-name";
+    nameEl.textContent = doc.name;
+
+    const sessionBadge = document.createElement("span");
+    sessionBadge.className = "badge badge-session";
+    sessionBadge.textContent = doc.sessionId ? getSessionLabelById(doc.sessionId) : "General";
+
+    titleRow.append(typeBadge, nameEl, sessionBadge);
+    meta.append(titleRow);
+
+    if (doc.note) {
+      const noteEl = document.createElement("p");
+      noteEl.className = "rec-desc";
+      noteEl.textContent = doc.note;
+      meta.append(noteEl);
+    }
+
+    const detailsEl = document.createElement("p");
+    detailsEl.className = "muted";
+    const dateStr = doc.createdAt ? new Date(doc.createdAt).toLocaleString() : "";
+    detailsEl.textContent = `${formatBytes(doc.size)} · ${dateStr}`;
+    meta.append(detailsEl);
+
+    const actions = document.createElement("div");
+    actions.className = "row-inline";
+
+    if (doc.ext === "pdf") {
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "btn primary";
+      openBtn.textContent = "Abrir";
+      openBtn.addEventListener("click", () => openOrDownloadDoc(doc, false));
+      actions.append(openBtn);
+    }
+
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.className = doc.ext === "pdf" ? "btn" : "btn primary";
+    dlBtn.textContent = "Descargar";
+    dlBtn.addEventListener("click", () => openOrDownloadDoc(doc, true));
+
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = "btn success";
+    useBtn.textContent = "Buscar apoyos";
+    useBtn.addEventListener("click", () => {
+      if (doc.sessionId && getSessions().some((s) => String(s.id) === doc.sessionId)) {
+        $("rec-session-select").value = doc.sessionId;
+        $("rec-include-docs").checked = true;
+        clearPendingRecFile();
+        renderSavedRecommendationsForCurrentTarget();
+      } else {
+        const mime =
+          doc.type ||
+          (doc.ext === "pdf"
+            ? "application/pdf"
+            : "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        pendingRecFile = new File([doc.blob], doc.name, { type: mime });
+        updateRecAttachInfo();
+      }
+      $("rec-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setStatus(`Listo para buscar apoyos con ${doc.name}`);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn danger";
+    delBtn.textContent = "Borrar";
+    delBtn.addEventListener("click", async () => {
+      try {
+        await deleteSupportDoc(doc.id);
+        await refreshSupportDocs();
+        setStatus("Documento eliminado");
+      } catch (err) {
+        alert(err.message || "No se pudo borrar el documento.");
+      }
+    });
+
+    actions.append(dlBtn, useBtn, delBtn);
+    item.append(meta, actions);
+    return item;
+  });
+
+  listEl.replaceChildren(...cards);
+}
+
+async function refreshSupportDocs() {
+  try {
+    supportDocsCache = await getAllSupportDocs();
+  } catch {
+    supportDocsCache = [];
+  }
+  renderSupportDocs();
+  renderSessions();
+}
+
+// Card 1 events: Upload & Filter
+const docFileInput = $("doc-file-input");
+const docDropzone = $("doc-dropzone");
+
+docFileInput?.addEventListener("change", (e) => {
+  setPendingDocFiles(e.target.files);
+});
+
+if (docDropzone) {
+  ["dragenter", "dragover"].forEach((ev) => {
+    docDropzone.addEventListener(ev, (e) => {
+      e.preventDefault();
+      docDropzone.classList.add("drag-over");
+    });
+  });
+  ["dragleave", "drop"].forEach((ev) => {
+    docDropzone.addEventListener(ev, (e) => {
+      e.preventDefault();
+      docDropzone.classList.remove("drag-over");
+    });
+  });
+  docDropzone.addEventListener("drop", (e) => {
+    if (e.dataTransfer?.files?.length) {
+      setPendingDocFiles(e.dataTransfer.files);
+    }
+  });
+}
+
+$("doc-upload-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!pendingDocFiles.length) {
+    alert("Primero selecciona al menos un archivo PDF o Word (.pdf, .docx, .doc).");
+    return;
+  }
+
+  const saveBtn = $("doc-save-btn");
+  saveBtn.disabled = true;
+  try {
+    const sessionId = $("doc-session-select").value || "";
+    const sessionLabel = getSessionLabelById(sessionId);
+    const note = $("doc-note-input").value.trim();
+
+    setStatus("Guardando documento(s)...");
+    for (const file of pendingDocFiles) {
+      const ext = getFileExtension(file.name);
+      let extractedText = "";
+      if (ext === "docx") {
+        extractedText = await extractDocxText(file);
+      } else if (ext === "doc") {
+        extractedText = await extractLegacyDocText(file);
+      }
+      await saveSupportDoc({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        sessionId,
+        sessionLabel,
+        name: file.name,
+        type: file.type,
+        ext,
+        size: file.size,
+        note,
+        blob: file,
+        extractedText,
+        createdAt: Date.now(),
+      });
+    }
+
+    pendingDocFiles = [];
+    if (docFileInput) docFileInput.value = "";
+    $("doc-note-input").value = "";
+    updateSelectedDocInfo();
+    await refreshSupportDocs();
+    setStatus("Documento(s) guardado(s)");
+  } catch (err) {
+    setStatus("Error");
+    alert(err.message || "Error guardando los documentos.");
+  } finally {
+    saveBtn.disabled = false;
+  }
+});
+
+$("doc-filter-session")?.addEventListener("change", renderSupportDocs);
+
+// Card 2: Recommendations (Support documents & links for a class/session)
+function getStoredSupportRecs() {
+  try {
+    return JSON.parse(localStorage.getItem(SUPPORT_RECS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredSupportRecs(map) {
+  localStorage.setItem(SUPPORT_RECS_KEY, JSON.stringify(map));
+}
+
+function updateRecAttachInfo() {
+  const info = $("rec-attach-info");
+  const clearBtn = $("rec-attach-clear");
+  if (!info || !clearBtn) return;
+  if (pendingRecFile) {
+    info.textContent = `${pendingRecFile.name} (${formatBytes(pendingRecFile.size)})`;
+    clearBtn.classList.remove("hidden");
+  } else {
+    info.textContent = "Ningún archivo extra adjuntado";
+    clearBtn.classList.add("hidden");
+  }
+}
+
+function clearPendingRecFile() {
+  pendingRecFile = null;
+  if ($("rec-attach-input")) $("rec-attach-input").value = "";
+  updateRecAttachInfo();
+}
+
+$("rec-attach-input")?.addEventListener("change", (e) => {
+  pendingRecFile = e.target.files?.[0] || null;
+  updateRecAttachInfo();
+});
+
+$("rec-attach-clear")?.addEventListener("click", clearPendingRecFile);
+
+function extractJsonObjectFromText(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function buildSearchUrl(base, paramName, query) {
+  const url = new URL(base);
+  url.searchParams.set(paramName, query);
+  return url.href;
+}
+
+function createExternalLink(href, text, className = "rec-link") {
+  const a = document.createElement("a");
+  a.className = className;
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  a.textContent = text;
+  return a;
+}
+
+function renderRecommendations(recData) {
+  const box = $("rec-results");
+  if (!box) return;
+
+  if (!recData) {
+    box.replaceChildren();
+    return;
+  }
+
+  const sections = [];
+
+  if (recData.resumen_tema || recData.fallbackText) {
+    const sec = document.createElement("div");
+    sec.className = "rec-section";
+    const h3 = document.createElement("h3");
+    h3.textContent = recData.sourceLabel
+      ? `Tema analizado — ${recData.sourceLabel}`
+      : "Tema analizado";
+    const p = document.createElement("p");
+    p.className = "rec-summary";
+    p.textContent = recData.resumen_tema || recData.fallbackText;
+    sec.append(h3, p);
+    sections.push(sec);
+  }
+
+  const groundingLinks = Array.isArray(recData.groundingLinks) ? recData.groundingLinks : [];
+  if (groundingLinks.length) {
+    const sec = document.createElement("div");
+    sec.className = "rec-section";
+    const h3 = document.createElement("h3");
+    h3.textContent = "Enlaces web verificados de apoyo";
+    const ul = document.createElement("ul");
+    ul.className = "rec-list";
+
+    groundingLinks.forEach((link) => {
+      const safeUrl = sanitizeHttpUrl(link.url);
+      if (!safeUrl) return;
+      const li = document.createElement("li");
+      li.className = "rec-card";
+      const a = createExternalLink(safeUrl, link.title || safeUrl);
+      const host = document.createElement("span");
+      host.className = "rec-url-host";
+      host.textContent = new URL(safeUrl).hostname;
+      li.append(a, host);
+      ul.append(li);
+    });
+
+    if (ul.childNodes.length) {
+      sec.append(h3, ul);
+      sections.push(sec);
+    }
+  }
+
+  const docs = Array.isArray(recData.documentos_apoyo) ? recData.documentos_apoyo : [];
+  if (docs.length) {
+    const sec = document.createElement("div");
+    sec.className = "rec-section";
+    const h3 = document.createElement("h3");
+    h3.textContent = "Documentos, lecturas y recursos recomendados";
+    const ul = document.createElement("ul");
+    ul.className = "rec-list";
+
+    docs.forEach((item) => {
+      const title = (item?.titulo || "").trim();
+      if (!title) return;
+      const li = document.createElement("li");
+      li.className = "rec-card";
+
+      const head = document.createElement("div");
+      head.className = "rec-card-head";
+
+      const safeUrl = sanitizeHttpUrl(item?.url);
+      if (safeUrl) {
+        head.append(createExternalLink(safeUrl, title));
+      } else {
+        const strong = document.createElement("strong");
+        strong.textContent = title;
+        head.append(strong);
+      }
+
+      if (item?.tipo) {
+        const badge = document.createElement("span");
+        badge.className = "badge badge-type";
+        badge.textContent = item.tipo;
+        head.append(badge);
+      }
+
+      li.append(head);
+
+      if (item?.descripcion) {
+        const desc = document.createElement("p");
+        desc.className = "rec-desc";
+        desc.textContent = item.descripcion;
+        li.append(desc);
+      }
+
+      if (!safeUrl) {
+        const quickLinks = document.createElement("div");
+        quickLinks.className = "search-links";
+        quickLinks.append(
+          createExternalLink(
+            buildSearchUrl("https://www.google.com/search", "q", `${title} filetype:pdf`),
+            "Buscar PDF",
+            "search-chip"
+          ),
+          createExternalLink(
+            buildSearchUrl("https://scholar.google.com/scholar", "q", title),
+            "Google Scholar",
+            "search-chip"
+          )
+        );
+        li.append(quickLinks);
+      }
+
+      ul.append(li);
+    });
+
+    if (ul.childNodes.length) {
+      sec.append(h3, ul);
+      sections.push(sec);
+    }
+  }
+
+  const queries = Array.isArray(recData.busquedas_sugeridas) ? recData.busquedas_sugeridas : [];
+  if (queries.length) {
+    const sec = document.createElement("div");
+    sec.className = "rec-section";
+    const h3 = document.createElement("h3");
+    h3.textContent = "Explorar más PDFs, artículos y videos";
+    const wrap = document.createElement("div");
+    wrap.className = "search-chips";
+
+    queries.forEach((q) => {
+      const cleanQ = String(q || "").trim();
+      if (!cleanQ) return;
+      const row = document.createElement("div");
+      row.className = "search-row";
+
+      const label = document.createElement("span");
+      label.className = "search-query-label";
+      label.textContent = cleanQ;
+
+      const links = document.createElement("div");
+      links.className = "search-links";
+      links.append(
+        createExternalLink(
+          buildSearchUrl("https://www.google.com/search", "q", `${cleanQ} filetype:pdf`),
+          "PDFs en Google",
+          "search-chip"
+        ),
+        createExternalLink(
+          buildSearchUrl("https://scholar.google.com/scholar", "q", cleanQ),
+          "Google Scholar",
+          "search-chip"
+        ),
+        createExternalLink(
+          buildSearchUrl("https://search.scielo.org/", "q", cleanQ),
+          "SciELO",
+          "search-chip"
+        ),
+        createExternalLink(
+          buildSearchUrl("https://www.youtube.com/results", "search_query", cleanQ),
+          "YouTube",
+          "search-chip"
+        )
+      );
+
+      row.append(label, links);
+      wrap.append(row);
+    });
+
+    if (wrap.childNodes.length) {
+      sec.append(h3, wrap);
+      sections.push(sec);
+    }
+  }
+
+  if (recData.generatedAt) {
+    const stamp = document.createElement("p");
+    stamp.className = "muted";
+    stamp.textContent = `Generado el ${new Date(recData.generatedAt).toLocaleString()}`;
+    sections.push(stamp);
+  }
+
+  box.replaceChildren(...sections);
+}
+
+function renderSavedRecommendationsForCurrentTarget() {
+  const targetKey = $("rec-session-select")?.value || "current";
+  const stored = getStoredSupportRecs();
+  renderRecommendations(stored[targetKey] || null);
+}
+
+$("rec-session-select")?.addEventListener("change", renderSavedRecommendationsForCurrentTarget);
+
+$("rec-clear-btn")?.addEventListener("click", () => {
+  const targetKey = $("rec-session-select")?.value || "current";
+  const stored = getStoredSupportRecs();
+  delete stored[targetKey];
+  saveStoredSupportRecs(stored);
+  renderRecommendations(null);
+  setStatus("Resultados limpiados");
+});
+
+$("rec-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const genBtn = $("rec-gen-btn");
+  genBtn.disabled = true;
+
+  try {
+    const targetVal = $("rec-session-select").value || "current";
+    const includeAttachedDocs = $("rec-include-docs").checked;
+    const focusText = $("rec-focus-input").value.trim();
+
+    let sourceLabel = "Clase actual";
+    let subject = "";
+    let summaryText = "";
+    const extraNotes = [];
+    const pdfsToUpload = [];
+
+    if (pendingRecFile) {
+      const ext = getFileExtension(pendingRecFile.name);
+      sourceLabel = pendingRecFile.name;
+      if (ext === "json") {
+        const parsed = JSON.parse(await pendingRecFile.text());
+        subject = (parsed.subject || "").trim();
+        summaryText = (parsed.summary || "").trim();
+        if (subject) sourceLabel = `${subject} (${pendingRecFile.name})`;
+      } else if (ext === "pdf") {
+        pdfsToUpload.push({ blob: pendingRecFile, name: pendingRecFile.name });
+      } else if (ext === "docx") {
+        const txt = await extractDocxText(pendingRecFile);
+        if (txt) extraNotes.push(`Contenido del archivo Word (${pendingRecFile.name}):\n${txt}`);
+        else extraNotes.push(`Archivo Word adjunto: ${pendingRecFile.name}`);
+      } else if (ext === "doc") {
+        const txt = await extractLegacyDocText(pendingRecFile);
+        if (txt) extraNotes.push(`Extracto del archivo Word (${pendingRecFile.name}):\n${txt}`);
+        else extraNotes.push(`Archivo Word adjunto: ${pendingRecFile.name}`);
+      } else {
+        const txt = (await pendingRecFile.text()).slice(0, 20000);
+        if (txt.trim()) summaryText = txt.trim();
+      }
+    }
+
+    if (targetVal === "current") {
+      if (!pendingRecFile) {
+        subject = $("subject-input").value.trim();
+        summaryText = $("summary-edit").value.trim();
+        sourceLabel = subject ? `Clase actual (${subject})` : "Clase actual";
+      }
+    } else {
+      const sess = getSessions().find((s) => String(s.id) === targetVal);
+      if (sess) {
+        if (!subject) subject = sess.subject;
+        if (!summaryText) summaryText = sess.summary || "";
+        if (!pendingRecFile) sourceLabel = `[${sess.subject}] ${sess.date}`;
+        else sourceLabel = `${pendingRecFile.name} + [${sess.subject}]`;
+      }
+    }
+
+    if (includeAttachedDocs && targetVal !== "current") {
+      const sessionDocs = supportDocsCache.filter((d) => d.sessionId === targetVal);
+      for (const doc of sessionDocs) {
+        if (doc.ext === "pdf" && pdfsToUpload.length < 2) {
+          pdfsToUpload.push({ blob: doc.blob, name: doc.name });
+        } else if (doc.extractedText) {
+          extraNotes.push(
+            `Documento de apoyo adjunto (${doc.name}${doc.note ? ` - ${doc.note}` : ""}):\n${doc.extractedText.slice(0, 6000)}`
+          );
+        } else {
+          extraNotes.push(`Documento adjunto a la sesión: ${doc.name}${doc.note ? ` (${doc.note})` : ""}`);
+        }
+      }
+    }
+
+    if (!summaryText && !extraNotes.length && !pdfsToUpload.length && !subject) {
+      alert(
+        "No hay contenido para analizar. Genera o pega un resumen en Clase y Estudio, elige una sesión guardada o adjunta un archivo (.json, .pdf o Word)."
+      );
+      return;
+    }
+
+    getKey();
+
+    const parts = [];
+    for (const pdf of pdfsToUpload) {
+      setStatus(`Subiendo PDF (${pdf.name}) a Gemini...`);
+      const uri = await uploadFileToGemini(pdf.blob, pdf.name, "application/pdf");
+      parts.push({ file_data: { mime_type: "application/pdf", file_uri: uri } });
+    }
+
+    const contextBlocks = [];
+    if (subject) contextBlocks.push(`Materia: ${subject}`);
+    if (summaryText) contextBlocks.push(`Resumen / apuntes de la clase:\n${summaryText}`);
+    if (extraNotes.length) contextBlocks.push(extraNotes.join("\n\n"));
+    if (focusText) contextBlocks.push(`Enfoque solicitado por el estudiante: ${focusText}`);
+
+    const promptText = `Eres un tutor universitario experto. Analiza el contenido de esta clase y recomienda documentos, lecturas, guías, artículos académicos, videos y enlaces de apoyo en español (o inglés si es material de referencia clave) que ayuden al estudiante a profundizar y reforzar exactamente los temas vistos.
+
+Reglas estrictas:
+- Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
+{
+  "resumen_tema": "Síntesis en 2-3 frases de los temas clave detectados en la clase.",
+  "documentos_apoyo": [
+    {
+      "titulo": "Título claro del documento, guía, artículo, libro o video",
+      "tipo": "PDF | Artículo | Libro | Video | Guía | Curso",
+      "descripcion": "Explicación breve de cómo apoya o amplía la clase",
+      "url": "https://... (incluye solo URLs reales verificadas; si no tienes una URL verificada exacta, deja una cadena vacía \"\")"
+    }
+  ],
+  "busquedas_sugeridas": [
+    "3 a 5 consultas específicas para buscar documentos PDF, artículos o tutoriales del tema"
+  ]
+}
+- Incluye entre 5 y 7 elementos útiles y variados en "documentos_apoyo".
+- No inventes URLs falsas; si no estás seguro de la URL exacta, deja "url": "".
+
+Contenido de la clase:
+${contextBlocks.join("\n\n")}`;
+
+    parts.push({ text: promptText });
+
+    setStatus("Buscando documentos y enlaces de apoyo...");
+    let rawText = "";
+    let groundingLinks = [];
+
+    try {
+      const searchResult = await callGeminiWithSearch(parts);
+      rawText = searchResult.text;
+      groundingLinks = searchResult.groundingLinks;
+    } catch (searchErr) {
+      if (searchErr?.message === "Falta API Key") throw searchErr;
+      // Fallback without Google Search tool if unsupported on the current key/model
+      rawText = await callGemini(parts, true);
+      groundingLinks = [];
+    }
+
+    const parsed = extractJsonObjectFromText(rawText);
+    const resultPayload = {
+      sourceLabel,
+      generatedAt: Date.now(),
+      groundingLinks,
+      resumen_tema: parsed?.resumen_tema || "",
+      documentos_apoyo: Array.isArray(parsed?.documentos_apoyo) ? parsed.documentos_apoyo : [],
+      busquedas_sugeridas: Array.isArray(parsed?.busquedas_sugeridas)
+        ? parsed.busquedas_sugeridas
+        : subject
+          ? [subject]
+          : [],
+      fallbackText: parsed ? "" : rawText,
+    };
+
+    const stored = getStoredSupportRecs();
+    stored[targetVal] = resultPayload;
+    saveStoredSupportRecs(stored);
+    renderRecommendations(resultPayload);
+    setStatus("Material de apoyo listo");
+  } catch (err) {
+    setStatus("Error");
+    if (err?.message !== "Falta API Key") {
+      alert(err.message || "Error buscando documentos y enlaces de apoyo.");
+    }
+  } finally {
+    genBtn.disabled = false;
+  }
+});
+
+// Initialize Material de Apoyo
+syncMaterialSessionSelects();
+refreshSupportDocs();
+renderSavedRecommendationsForCurrentTarget();
+
 

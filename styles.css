@@ -44,3 +44,56 @@ input, textarea, select { width: 100%; padding: 10px; border: 1px solid #cbd5e1;
 .modal { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .modal.hidden { display: none; }
 .modal-content { background: #ffffff; border-radius: 12px; padding: 16px; width: 100%; max-width: 600px; display: flex; flex-direction: column; gap: 10px; }
+
+.hidden { display: none; }
+.visually-hidden { position: absolute; clip-path: inset(50%); overflow: hidden; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; white-space: nowrap; }
+
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, label.btn:has(input:focus-visible), .dropzone:has(input:focus-visible) {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.form-stack { display: flex; flex-direction: column; gap: 12px; }
+.field-group { display: flex; flex-direction: column; gap: 4px; }
+.field-label { font-size: 13px; font-weight: 600; color: #334155; }
+
+.dropzone { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px; border: 2px dashed #94a3b8; border-radius: 10px; background: #f8fafc; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.dropzone.drag-over { border-color: #2563eb; background: #eff6ff; }
+
+.check-row { display: flex; align-items: center; gap: 8px; }
+.check-row input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; margin: 0; accent-color: #2563eb; flex-shrink: 0; }
+.check-row label { font-size: 14px; color: #334155; cursor: pointer; }
+
+.doc-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; flex-wrap: wrap; }
+.doc-meta { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 200px; }
+.doc-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.doc-name { font-weight: 600; color: #0f172a; word-break: break-word; }
+
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
+.badge-pdf { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+.badge-word { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
+.badge-session { background: #e2e8f0; color: #334155; }
+.badge-type { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+
+.rec-results { display: flex; flex-direction: column; gap: 12px; }
+.rec-section { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.rec-section h3 { margin: 0; font-size: 15px; color: #0f172a; }
+.rec-summary { margin: 0; font-size: 14px; line-height: 1.5; color: #1e293b; white-space: pre-wrap; }
+
+.rec-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rec-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.rec-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rec-link { color: #1d4ed8; font-weight: 600; text-decoration: none; word-break: break-word; }
+.rec-link:hover { text-decoration: underline; }
+.rec-desc { margin: 0; font-size: 13px; color: #475569; line-height: 1.45; }
+.rec-url-host { font-size: 12px; color: #64748b; }
+
+.search-chips { display: flex; flex-direction: column; gap: 8px; }
+.search-row { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.search-query-label { font-weight: 600; font-size: 13px; color: #0f172a; }
+.search-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.search-chip { display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 12px; font-weight: 600; text-decoration: none; }
+.search-chip:hover { background: #dbeafe; }
+
+.empty-state { padding: 16px; text-align: center; color: #64748b; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 10px; font-size: 14px; }
+
