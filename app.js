@@ -529,7 +529,7 @@ if (sugBtn) {
     const src = $("summary-edit").value.trim();
     if (!src) return alert("Primero genera o pega un resumen en Clase y Estudio.");
     setStatus("Buscando material de apoyo...");
-    $("sug-mat-output").value = await callGemini([{ text: `Con base en este resumen de clase, sugiere en español libros, artículos, lecturas y enlaces directos de búsqueda listos para abrir (reemplazando espacios con +): https://scholar.google.com/scholar?q=tema y https://www.youtube.com/results?search_query=tema. Sin saludos:\n\n${src}` }]);
+    $("sug-mat-output").value = await callGemini([{ text: `Con base en este resumen de clase, sugiere en español libros, artículos, lecturas y enlaces directos listos para abrir (reemplazando espacios con +): https://es.wikipedia.org/w/index.php?search=tema , https://search.scielo.org/?q=tema y https://www.youtube.com/results?search_query=tema. Sin saludos:\n\n${src}` }]);
     setStatus("Material de apoyo listo");
   });
 }
